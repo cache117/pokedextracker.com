@@ -3,9 +3,11 @@ package webapp
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -16,20 +18,22 @@ import (
 
 func testHandler(t *testing.T) http.Handler {
 	t.Helper()
-	return testHandlerWithScript(t, "")
+	return testHandlerWith(t, testIndex, nil)
 }
 
-func testHandlerWithScript(t *testing.T, script string) http.Handler {
+const testIndex = "<html><head></head>app</html>"
+
+func testHandlerWith(t *testing.T, index string, headScript HeadScript) http.Handler {
 	t.Helper()
 	h, ok, err := newHandler(fstest.MapFS{
-		".gitkeep":                     {},
-		"index.html":                   {Data: []byte("<html><head></head>app</html>" + strings.Repeat(" ", 2048))},
-		"version":                      {Data: []byte("Sat Oct 17 2026\n")},
-		"assets/index-B80ZTyZ2.js":     {Data: []byte(strings.Repeat("console.log(1);\n", 200))},
-		"assets/index-B80ZTyZ2.js.map": {Data: []byte("{}")},
-		"pokesprite-v12.png":           {Data: []byte("png")},
-		"favicon/favicon-16x16.png":    {Data: []byte("icon")},
-	}, script)
+		".gitkeep":                        {},
+		"index.html":                      {Data: []byte(index + strings.Repeat(" ", 2048))},
+		"assets/index-B80ZTyZ2.js":        {Data: []byte(strings.Repeat("console.log(1);\n", 200))},
+		"assets/index-B80ZTyZ2.js.map":    {Data: []byte("{}")},
+		"assets/pokesprite-B-apAC5_.webp": {Data: []byte("webp")},
+		"og.png":                          {Data: []byte("png")},
+		"favicon/favicon-16x16.png":       {Data: []byte("icon")},
+	}, headScript, nil)
 	require.NoError(t, err)
 	require.True(t, ok)
 	return h
@@ -50,20 +54,30 @@ func TestCacheHeaders(t *testing.T) {
 
 	h := testHandler(t)
 	for target, want := range map[string]string{
-		"/":                             "no-cache",
-		"/index.html":                   "no-cache",
-		"/version":                      "no-cache",
-		"/u/ash/living-dex":             "no-cache",
-		"/assets/index-B80ZTyZ2.js":     "public, max-age=31536000, immutable",
-		"/assets/index-B80ZTyZ2.js.map": "public, max-age=31536000, immutable",
-		"/pokesprite-v12.png":           "public, max-age=3600",
-		"/favicon/favicon-16x16.png":    "public, max-age=3600",
+		"/":                                "no-cache",
+		"/index.html":                      "no-cache",
+		"/version":                         "no-cache",
+		"/u/ash/living-dex":                "no-cache",
+		"/assets/index-B80ZTyZ2.js":        "public, max-age=31536000, immutable",
+		"/assets/index-B80ZTyZ2.js.map":    "public, max-age=31536000, immutable",
+		"/assets/pokesprite-B-apAC5_.webp": "public, max-age=31536000, immutable",
+		"/og.png":                          "public, max-age=3600",
+		"/favicon/favicon-16x16.png":       "public, max-age=3600",
 	} {
 		w := get(h, http.MethodGet, target, nil)
 		assert.Equal(t, http.StatusOK, w.Code, target)
 		assert.Equal(t, want, w.Header().Get("Cache-Control"), target)
 		assert.NotEmpty(t, w.Header().Get("ETag"), target)
 	}
+}
+
+func TestSpritesheetsAreWebP(t *testing.T) {
+	t.Parallel()
+
+	w := get(testHandler(t), http.MethodGet, "/assets/pokesprite-B-apAC5_.webp", nil)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "image/webp", w.Header().Get("Content-Type"))
 }
 
 func TestFrontendRoutesGetIndex(t *testing.T) {
@@ -91,9 +105,9 @@ func TestETagRevalidation(t *testing.T) {
 	t.Parallel()
 
 	h := testHandler(t)
-	etag := get(h, http.MethodGet, "/pokesprite-v12.png", nil).Header().Get("ETag")
+	etag := get(h, http.MethodGet, "/og.png", nil).Header().Get("ETag")
 
-	w := get(h, http.MethodGet, "/pokesprite-v12.png", map[string]string{"If-None-Match": etag})
+	w := get(h, http.MethodGet, "/og.png", map[string]string{"If-None-Match": etag})
 
 	assert.Equal(t, http.StatusNotModified, w.Code)
 	assert.Empty(t, w.Body.String())
@@ -125,7 +139,7 @@ func TestPathsCantEscapeTheBuild(t *testing.T) {
 func TestNoBuildMeansNoHandler(t *testing.T) {
 	t.Parallel()
 
-	_, ok, err := newHandler(fstest.MapFS{".gitkeep": {}}, "")
+	_, ok, err := newHandler(fstest.MapFS{".gitkeep": {}}, nil, nil)
 
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -175,7 +189,7 @@ func TestGzip(t *testing.T) {
 		assert.Empty(t, get(h, http.MethodGet, "/assets/index-B80ZTyZ2.js", map[string]string{"Accept-Encoding": refused}).Header().Get("Content-Encoding"), refused)
 	}
 	assert.Equal(t, "gzip", get(h, http.MethodGet, "/assets/index-B80ZTyZ2.js", map[string]string{"Accept-Encoding": "GZIP;q=0.5"}).Header().Get("Content-Encoding"))
-	assert.Empty(t, get(h, http.MethodGet, "/pokesprite-v12.png", map[string]string{"Accept-Encoding": "gzip"}).Header().Get("Content-Encoding"), "images aren't recompressed")
+	assert.Empty(t, get(h, http.MethodGet, "/og.png", map[string]string{"Accept-Encoding": "gzip"}).Header().Get("Content-Encoding"), "images aren't recompressed")
 	assert.Empty(t, get(h, http.MethodGet, "/version", map[string]string{"Accept-Encoding": "gzip"}).Header().Get("Content-Encoding"), "tiny files aren't worth it")
 }
 
@@ -183,7 +197,9 @@ func TestHeadScriptIsAddedToIndexOnly(t *testing.T) {
 	t.Parallel()
 
 	plain := testHandler(t)
-	h := testHandlerWithScript(t, "<script>window.X = 1;</script>")
+	h := testHandlerWith(t, testIndex, func(string) (string, error) {
+		return "<script>window.X = 1;</script>", nil
+	})
 
 	for _, target := range []string{"/", "/u/ash/living-dex"} {
 		w := get(h, http.MethodGet, target, nil)
@@ -196,7 +212,124 @@ func TestHeadScriptIsAddedToIndexOnly(t *testing.T) {
 func TestHeadScriptNeedsAHead(t *testing.T) {
 	t.Parallel()
 
-	_, _, err := newHandler(fstest.MapFS{"index.html": {Data: []byte("<html>no head</html>")}}, "<script></script>")
+	_, _, err := newHandler(fstest.MapFS{"index.html": {Data: []byte("<html>no head</html>")}}, func(string) (string, error) {
+		return "<script></script>", nil
+	}, nil)
+
+	assert.Error(t, err)
+}
+
+func TestVersionIsTheBuildID(t *testing.T) {
+	t.Parallel()
+
+	var given string
+	h := testHandlerWith(t, testIndex, func(build string) (string, error) {
+		given = build
+		return "<script>window.X = 1;</script>", nil
+	})
+
+	w := get(h, http.MethodGet, "/version", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, given, w.Body.String(), "the page and /version agree on the build")
+	assert.Regexp(t, `^[0-9a-f]{16}$`, given)
+	assert.Contains(t, w.Header().Get("Content-Type"), "text/plain")
+}
+
+func TestBuildIDFollowsTheCode(t *testing.T) {
+	t.Parallel()
+
+	version := func(index string, script string) string {
+		h := testHandlerWith(t, index, func(string) (string, error) { return script, nil })
+		return get(h, http.MethodGet, "/version", nil).Body.String()
+	}
+
+	first := version(testIndex, "<script>window.X = 1;</script>")
+	assert.Equal(t, first, version(testIndex, "<script>window.X = 2;</script>"), "a new config (like a new deploy's version) isn't a new build")
+	assert.NotEqual(t, first, version(`<html><head><script src="/assets/index-C9aYzX1q.js"></script></head>app</html>`, ""), "new code is a new build")
+}
+
+func TestHeadScriptErrorsStopTheHandler(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := newHandler(fstest.MapFS{"index.html": {Data: []byte(testIndex)}}, func(string) (string, error) {
+		return "", errors.New("broken")
+	}, nil)
+
+	assert.Error(t, err)
+}
+
+const pagedIndex = "<html><head><!-- page --><title>Home</title><!-- /page --><script>config</script></head>app</html>"
+
+func pagedHandler(t *testing.T, page PageFunc) http.Handler {
+	t.Helper()
+	h, ok, err := newHandler(fstest.MapFS{
+		"index.html":                {Data: []byte(pagedIndex + strings.Repeat(" ", 2048))},
+		"favicon/favicon-16x16.png": {Data: []byte("icon")},
+	}, nil, page)
+	require.NoError(t, err)
+	require.True(t, ok)
+	return h
+}
+
+func TestPagesReplaceThePageBlock(t *testing.T) {
+	t.Parallel()
+
+	var paths []string
+	h := pagedHandler(t, func(r *http.Request) Page {
+		paths = append(paths, r.URL.Path)
+		return Page{Head: "<title>" + r.URL.Path + "</title>"}
+	})
+
+	w := get(h, http.MethodGet, "/u/ash", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, strings.HasPrefix(w.Body.String(), "<html><head><title>/u/ash</title><script>config</script></head>app</html>"), w.Body.String())
+	assert.Equal(t, "no-cache", w.Header().Get("Cache-Control"))
+	assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
+	etag := w.Header().Get("ETag")
+	assert.NotEmpty(t, etag)
+
+	w = get(h, http.MethodGet, "/u/ash", map[string]string{"If-None-Match": etag})
+	assert.Equal(t, http.StatusNotModified, w.Code, "the same page revalidates")
+
+	w = get(h, http.MethodGet, "/u/misty", map[string]string{"If-None-Match": etag})
+	assert.Equal(t, http.StatusOK, w.Code, "another page's ETag doesn't match")
+
+	w = get(h, http.MethodGet, "/favicon/favicon-16x16.png", nil)
+	assert.Equal(t, "icon", w.Body.String())
+	assert.Equal(t, []string{"/u/ash", "/u/ash", "/u/misty"}, paths, "files other than index.html aren't pages")
+}
+
+func TestPagesSetTheStatus(t *testing.T) {
+	t.Parallel()
+
+	h := pagedHandler(t, func(*http.Request) Page {
+		return Page{Status: http.StatusNotFound, Head: "<title>404</title>"}
+	})
+
+	w := get(h, http.MethodGet, "/u/nobody", nil)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.True(t, strings.HasPrefix(w.Body.String(), "<html><head><title>404</title>"), "a missing page still gets the app, to show its not found page")
+	assert.Empty(t, w.Header().Get("ETag"))
+
+	w = get(h, http.MethodHead, "/u/nobody", nil)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Empty(t, w.Body.String())
+
+	w = get(h, http.MethodGet, "/u/nobody", map[string]string{"Accept-Encoding": "gzip"})
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
+	assert.Equal(t, strconv.Itoa(w.Body.Len()), w.Header().Get("Content-Length"))
+	reader, err := gzip.NewReader(w.Body)
+	require.NoError(t, err)
+	body, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(body), "<html><head><title>404</title>"))
+}
+
+func TestPagesNeedAPageBlock(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := newHandler(fstest.MapFS{"index.html": {Data: []byte(testIndex)}}, nil, func(*http.Request) Page { return Page{} })
 
 	assert.Error(t, err)
 }

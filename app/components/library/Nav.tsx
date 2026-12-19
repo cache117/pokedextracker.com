@@ -14,6 +14,7 @@ import { useLocalStorageContext } from "../../hooks/contexts/use-local-storage-c
 import { useSession } from "../../hooks/contexts/use-session";
 import { trackEvent } from "../../utils/analytics";
 import { tw } from "../../utils/tw";
+import { Reload } from "./Reload";
 import { TooltipText } from "./Tooltip";
 
 const nav = tw`relative flex flex-[0_0_2.625rem] bg-nav font-secondary`;
@@ -30,14 +31,27 @@ const navLink = tw`${base} flex items-center no-touch:hover:bg-nav-hover no-touc
 const logo = tw`${navLink} mr-auto`;
 
 // The username, which opens the dropdown. It lights up while the dropdown is
-// hovered, on touch devices too.
-const toggle = tw`${base} flex items-center group-hover/dropdown:bg-nav-raised no-touch:focus-visible:bg-nav-raised no-touch:focus-visible:text-nav-text-hover`;
+// hovered, on touch devices too. A username too long for a small phone gets
+// cut off with an ellipsis instead of pushing the page wider than the screen.
+const toggle = tw`${base} flex min-w-0 items-center group-hover/dropdown:bg-nav-raised no-touch:focus-visible:bg-nav-raised no-touch:focus-visible:text-nav-text-hover`;
 
 // The dropdown's links.
 const item = tw`${base} block truncate border-t-2 border-t-nav bg-nav-raised hover:bg-nav-raised-hover`;
 const itemIcon = tw`float-left mt-2 mr-15`;
 
+// Nav is the bar at the top of every page but the home page, with the "new
+// version" banner under it when a new build is out. Pages get the banner from
+// here, so a new page can't forget it.
 export function Nav() {
+  return (
+    <>
+      <NavBar />
+      <Reload />
+    </>
+  );
+}
+
+function NavBar() {
   const { isNightMode, setIsNightMode } = useLocalStorageContext();
   const { session, sessionUser, sessionUserIsLoading, setToken } = useSession();
 
@@ -80,7 +94,7 @@ export function Nav() {
           icon={isNightMode ? faSun : faMoon}
         />
         <TooltipText variant="nav">
-          Night Mode {isNightMode ? "Off" : "On"}
+          {isNightMode ? "Night Mode Off" : "Night Mode On"}
         </TooltipText>
       </a>
       <a
@@ -101,10 +115,10 @@ export function Nav() {
     return (
       <nav className={nav}>
         {links}
-        <div className="group/dropdown flex" data-testid="nav-dropdown">
+        <div className="group/dropdown flex min-w-0" data-testid="nav-dropdown">
           <a className={toggle} href="#">
-            {session.username}{" "}
-            <FontAwesomeIcon className="ml-3" icon={faCaretDown} />
+            <span className="truncate">{session.username}</span>
+            <FontAwesomeIcon className="ml-3 shrink-0" icon={faCaretDown} />
           </a>
           <ul
             className="invisible absolute top-[70%] right-0 z-10 m-0 w-230 list-none p-0 text-right opacity-0 transition-all duration-100 ease-out group-hover/dropdown:visible group-hover/dropdown:top-full group-hover/dropdown:opacity-100"
@@ -118,7 +132,9 @@ export function Nav() {
                     to={`/u/${session.username}/${dex.slug}`}
                   >
                     <FontAwesomeIcon className={itemIcon} icon={faTh} />{" "}
-                    {dex.title}
+                    {/* In its own span, so Google Translate can't leave a
+                        renamed title stale. See CONTRIBUTING.md. */}
+                    <span>{dex.title}</span>
                   </Link>
                 </li>
               ))}

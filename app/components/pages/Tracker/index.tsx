@@ -11,7 +11,6 @@ import { pageContainer } from "../../library/layout";
 import { LoadError } from "../../library/LoadError";
 import { Loading } from "../../library/Loading";
 import { Nav } from "../../library/Nav";
-import { Reload } from "../../library/Reload";
 import { NotFound } from "../NotFound";
 import { Dex } from "./Dex";
 import { Info } from "./Info";
@@ -19,6 +18,7 @@ import {
   LeafGreenAvailability,
   useLeafGreenAvailability,
 } from "./LeafGreenAvailability";
+import { SaveError } from "./SaveError";
 import { SHOW_SCROLL_THRESHOLD } from "./Scroll";
 import { SearchBar } from "./SearchBar";
 import { TrackerContextProvider, useTrackerContext } from "./use-tracker";
@@ -139,7 +139,7 @@ function TrackerInner({ dex, initialSelectedPokemon }: TrackerInnerProps) {
   return (
     <div className={pageContainer}>
       <Nav />
-      <Reload />
+      <SaveError />
       <div className="relative flex min-h-0 flex-[1_1_auto] print:block">
         <div className="flex grow flex-col print:block">
           <SearchBar

@@ -28,6 +28,7 @@ import {
   formColumn,
   formControlClassName,
   formGroup,
+  formHeading,
   formLabel,
   formPage,
   formTitle,
@@ -37,7 +38,7 @@ import {
 import { pageContainer } from "../library/layout";
 import { LoadError } from "../library/LoadError";
 import { Nav } from "../library/Nav";
-import { Reload } from "../library/Reload";
+import { DeleteAccountModal } from "./DeleteAccount";
 
 export function Account() {
   const navigate = useNavigate();
@@ -77,6 +78,7 @@ function AccountForm({ sessionUser }: AccountFormProps) {
 
   const [error, setError] = useState("");
   const [isEditingPassword, setIsEditingPassword] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [friendCode3ds, setFriendCode3ds] = useState(
@@ -131,7 +133,6 @@ function AccountForm({ sessionUser }: AccountFormProps) {
   return (
     <div className={pageContainer}>
       <Nav />
-      <Reload />
       <div className={formPage}>
         <h1 className={formTitle}>{sessionUser.username}&apos;s Account</h1>
         <form className={`${form} ${formColumn}`} onSubmit={handleSubmit}>
@@ -144,9 +145,7 @@ function AccountForm({ sessionUser }: AccountFormProps) {
             type="success"
           />
           <div className={formGroup}>
-            <label className={formLabel} htmlFor="password">
-              Password
-            </label>
+            <span className={formLabel}>Password</span>
             <button
               className={buttonClassName("yellow")}
               onClick={handleChangePasswordClick}
@@ -158,7 +157,11 @@ function AccountForm({ sessionUser }: AccountFormProps) {
           {isEditingPassword && (
             <div>
               <div className={formGroup}>
+                <label className={formLabel} htmlFor="password">
+                  New Password
+                </label>
                 <input
+                  autoComplete="new-password"
                   className={`${formControlClassName()} tracking-2`}
                   id="password"
                   name="password"
@@ -171,7 +174,11 @@ function AccountForm({ sessionUser }: AccountFormProps) {
                 <FontAwesomeIcon className={inputIcon} icon={faAsterisk} />
               </div>
               <div className={formGroup}>
+                <label className={formLabel} htmlFor="password_confirm">
+                  Confirm New Password
+                </label>
                 <input
+                  autoComplete="new-password"
                   className={`${formControlClassName()} tracking-2`}
                   id="password_confirm"
                   name="password_confirm"
@@ -240,8 +247,28 @@ function AccountForm({ sessionUser }: AccountFormProps) {
             </span>
             {updateUserMutation.isPending ? <ButtonSpinner /> : null}
           </button>
+          <div className="mt-60">
+            <h2 className={formHeading}>Delete Account</h2>
+            <p className="mx-0 mt-0 mb-15 text-center text-14">
+              Permanently delete your account, all of your dexes, and everything
+              you&apos;ve caught in them.
+            </p>
+            <button
+              className={buttonClassName("red")}
+              onClick={() => setIsDeleting(true)}
+              type="button"
+            >
+              Delete Account
+            </button>
+          </div>
         </form>
       </div>
+      {isDeleting && (
+        <DeleteAccountModal
+          onRequestClose={() => setIsDeleting(false)}
+          sessionUser={sessionUser}
+        />
+      )}
       <Footer />
     </div>
   );

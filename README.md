@@ -32,6 +32,7 @@ mise lint               # golangci-lint, ESLint, Prettier, and TypeScript checks
 mise format             # Format the code, config, and docs with Prettier
 mise tygo               # Generate the frontend's API types from the Go models
 mise test:go            # Go tests
+mise test:web           # Frontend unit tests
 mise test:e2e           # End-to-end tests in Chromium (test:e2e:all for every browser)
 mise test:visual        # Compare how the site looks with master (needs Docker)
 mise build              # Build the frontend, then the API (which embeds it) and migrations
@@ -194,7 +195,10 @@ One Go binary serves the whole site: the API under `/api`, the frontend
 and `/blog`, which it forwards to the hosted Ghost blog. It also redirects
 `www.` to the bare domain. Hashed JavaScript is cached forever, `index.html`
 and `/version` are always revalidated, and other static files are cached for
-an hour. `mise start:preview` runs this same build locally.
+an hour. `/version` answers with an ID for the frontend build (a hash of its
+`index.html`). When it stops matching the build an open tab loaded, the tab
+shows a "new version" banner, and its next page change is a full page load
+onto the new build. `mise start:preview` runs this same build locally.
 
 ## Deployments
 
@@ -202,11 +206,16 @@ an hour. `mise start:preview` runs this same build locally.
 
 `mise deploy` builds a multi-arch image (`linux/amd64` and `linux/arm64`)
 from the `Dockerfile`, pushes it to the GitHub Container Registry
-(`ghcr.io/pokedextracker/pokedextracker.com`), uploads source maps to Rollbar,
+(`ghcr.io/pokedextracker/pokedextracker.com`), uploads source maps to Sentry,
 and deploys it to the `pokedextracker-staging` app on [Fly.io](https://fly.io/).
 Once you've checked staging, type `yes` at the prompt to deploy the same image
-to `pokedextracker-production`. Anything else skips production. Pushing uses
-your `gh` login, which needs the `write:packages` scope once:
+to `pokedextracker-production`. Anything else skips production, and
+`mise deploy:production <tag>` deploys it later, once staging checks out. It
+only deploys the image staging's machines are running, so production never
+gets one that skipped staging. Each image is tagged with its commit's short
+SHA, and `latest` moves to that image once it's deployed to production, so
+`latest` is always what production is running.
+Pushing uses your `gh` login, which needs the `write:packages` scope once:
 
 ```sh
 gh auth refresh -s write:packages
@@ -220,3 +229,8 @@ every environment. Staging and production won't start without `JWT_SECRET`,
 setting, fails the deploy at its release step, and the running version keeps
 serving. `fly secrets set` and `unset` restart machines without that step, so
 change a secret with `--stage` and then deploy, to have it checked first.
+
+Errors go to [Sentry](https://sentry.io/): the API reports to the `backend`
+project when its `SENTRY_DSN` Fly secret is set, and the frontend reports to the
+`frontend` project everywhere but development. Source maps are uploaded only when
+`SENTRY_AUTH_TOKEN` (an organization token) is in `.env`.

@@ -10,7 +10,7 @@ func TestLocalKeepsCredentialsAndTelemetrySeparate(t *testing.T) {
 	setEnvironment(t, "local")
 	t.Setenv("UMAMI_URL", "https://analytics.example.test")
 	t.Setenv("UMAMI_WEBSITE_ID", "external-website")
-	t.Setenv("ROLLBAR_TOKEN", "external-error-reporting")
+	t.Setenv("SENTRY_DSN", "https://public@example.test/1")
 	t.Setenv("BLOG_URL", "https://blog.example.test")
 	t.Setenv("DATABASE_HOST", "external.example.test")
 	t.Setenv("DATABASE_PASSWORD", "local-database-secret")
@@ -27,7 +27,7 @@ func TestLocalKeepsCredentialsAndTelemetrySeparate(t *testing.T) {
 	require.Equal(t, 9898, cfg.Port)
 	require.Empty(t, cfg.UmamiURL)
 	require.Empty(t, cfg.UmamiWebsiteID)
-	require.Empty(t, cfg.RollbarClientToken)
-	require.Empty(t, cfg.RollbarToken)
+	require.Empty(t, cfg.SentryClientDSN)
+	require.Empty(t, cfg.SentryDSN)
 	require.Empty(t, cfg.BlogURL)
 }

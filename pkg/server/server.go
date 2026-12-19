@@ -36,11 +36,13 @@ var healthResponse = []byte(`{"healthy":true}`)
 // New builds the server for the whole site: the API under /api, the /blog and
 // /stats proxies, and the embedded frontend for everything else.
 func New(cfg *config.Config, db *pg.DB) (*http.Server, error) {
-	script, err := frontendConfigScript(cfg)
-	if err != nil {
-		return nil, err
-	}
-	frontend, ok, err := webapp.Handler(script + analyticsScript(cfg))
+	frontend, ok, err := webapp.Handler(func(build string) (string, error) {
+		script, err := frontendConfigScript(cfg, build)
+		if err != nil {
+			return "", err
+		}
+		return script + analyticsScript(cfg), nil
+	}, pages(cfg.Environment, serviceLookup{users: users.NewService(db), dexes: dexes.NewService(db)}, lookupTimeout))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -120,22 +122,28 @@ func newServer(cfg *config.Config, db *pg.DB, frontend http.Handler) (*http.Serv
 // frontendConfig is what the frontend reads from window.POKEDEXTRACKER_CONFIG
 // (config/index.ts). It comes from the server so the same build reports the
 // right environment wherever it runs, without guessing from the hostname.
+//
+// Version is the deploy (the git commit), for error reports and analytics.
+// Build identifies the frontend code itself, and changes only when that code
+// does; the app shows a "new version" banner when /version stops matching it.
 type frontendConfig struct {
-	Environment  string `json:"environment"`
-	RollbarToken string `json:"rollbarToken"`
-	Version      string `json:"version"`
+	Build       string `json:"build"`
+	Environment string `json:"environment"`
+	SentryDSN   string `json:"sentryDsn"`
+	Version     string `json:"version"`
 }
 
-func frontendConfigScript(cfg *config.Config) (string, error) {
+func frontendConfigScript(cfg *config.Config, build string) (string, error) {
 	version := cfg.Version
 	if version == "" {
 		version = "unknown"
 	}
 	// json.Marshal escapes <, >, and &, so the values can't close the script.
 	value, err := json.Marshal(frontendConfig{
-		Environment:  cfg.Environment,
-		RollbarToken: cfg.RollbarClientToken,
-		Version:      version,
+		Build:       build,
+		Environment: cfg.Environment,
+		SentryDSN:   cfg.SentryClientDSN,
+		Version:     version,
 	})
 	if err != nil {
 		return "", errors.WithStack(err)
@@ -144,10 +152,12 @@ func frontendConfigScript(cfg *config.Config) (string, error) {
 }
 
 func registerAPI(g *echo.Group, cfg *config.Config, db *pg.DB) {
-	enforcedAuth, nonEnforcedAuth := auth.Middleware(cfg, db)
+	enforcedAuth, tokenOnlyAuth, nonEnforcedAuth := auth.Middleware(cfg, db)
 
 	auth.RegisterRoutes(g, cfg, db, nonEnforcedAuth)
-	captures.RegisterRoutes(g, db, enforcedAuth, nonEnforcedAuth)
+	// The captures handlers check that the dex belongs to the token's user
+	// themselves, in the query that loads it.
+	captures.RegisterRoutes(g, db, tokenOnlyAuth, nonEnforcedAuth)
 	dexes.RegisterRoutes(g, db, enforcedAuth, nonEnforcedAuth)
 	dextypes.RegisterRoutes(g, db, nonEnforcedAuth)
 	games.RegisterRoutes(g, db, nonEnforcedAuth)
@@ -167,10 +177,13 @@ func notFoundHandler(c *echo.Context) error {
 	return errcodes.NotFound("page")
 }
 
-// noStore keeps browsers and proxies from caching API responses.
+// noStore keeps browsers and proxies from caching API responses, and search
+// engines from listing them. robots.txt lets crawlers fetch the API, since
+// Google needs it to render profiles and dexes.
 func noStore(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		c.Response().Header().Set("Cache-Control", "no-store")
+		c.Response().Header().Set("X-Robots-Tag", "noindex")
 		return next(c)
 	}
 }

@@ -15,10 +15,10 @@ func loadLocalConfig(cfg *Config) {
 func isolateLocalConfig(cfg *Config) {
 	cfg.ListenHost = "127.0.0.1"
 	cfg.DatabaseHost = "127.0.0.1"
-	cfg.RollbarToken = ""
+	cfg.SentryDSN = ""
 	cfg.UmamiURL = ""
 	cfg.UmamiWebsiteID = ""
-	cfg.RollbarClientToken = ""
+	cfg.SentryClientDSN = ""
 	cfg.BlogURL = ""
 	if Version != "" {
 		cfg.Version = Version

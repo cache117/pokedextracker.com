@@ -5,16 +5,13 @@ pnpm = "12.14.0"
 "github:air-verse/air" = "1.67.4"
 "github:golangci/golangci-lint" = "2.13.2"
 "github:gzuidhof/tygo" = "0.2.21"
+jq = "1.8.2"
 
 [env]
 # Local secrets (deploy tokens, credentials for pulling data) live in .env,
 # which is gitignored. A missing .env is fine. Use names that don't collide with
 # the app's own config (DATABASE_*, PORT, etc.) so local dev never picks them up.
 _.file = ".env"
-# The deploy scripts read ROLLBAR_TOKEN from .env themselves to upload source
-# maps. Blank it here so the local API (which reads the same variable) doesn't
-# report development errors to Rollbar.
-ROLLBAR_TOKEN = ""
 
 # === Build ===
 
@@ -131,6 +128,11 @@ run = ["rm -rf app/types/generated", "tygo generate"]
 description = "Run Go tests against this worktree's test database (extra args replace the default go test args)"
 run = "go run ./cmd/dev test"
 
+[tasks."test:web"]
+description = "Run the frontend unit tests (extra args go to Vitest, like a file to run)"
+depends = ["install:web"]
+run = "pnpm test"
+
 # The e2e tasks build the site, serve it from the binary against a freshly
 # seeded database, and run Playwright against it. Extra args go to Playwright,
 # like a spec file or --headed. CI runs every browser.
@@ -230,7 +232,14 @@ run = "go run ./cmd/dev psql --test"
 
 [tasks.deploy]
 description = "Deploy the site to pokedextracker-staging, then pokedextracker-production after a prompt"
+# The deploy script uploads source maps with sentry-cli, a frontend dependency.
+depends = ["install:web"]
 run = "./scripts/deploy.sh"
+
+[tasks."deploy:production"]
+description = "Deploy an image that staging is already running to production, then tag it as latest"
+usage = 'arg "<tag>" help="The image tag staging is running, like af7ceb1 (mise deploy prints it)"'
+run = './scripts/promote.sh "$usage_tag"'
 
 # === Other ===
 

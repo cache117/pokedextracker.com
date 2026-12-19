@@ -75,6 +75,7 @@ func TestNew(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.True(t, strings.HasPrefix(w.Body.String(), "["))
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	assert.Equal(t, "noindex", w.Header().Get("X-Robots-Tag"), "crawlers may load the API, but don't list it")
 }
 
 func TestAPIHealthAndNotFound(t *testing.T) {
@@ -449,18 +450,19 @@ func TestFrontendConfigScript(t *testing.T) {
 	t.Parallel()
 
 	script, err := frontendConfigScript(&config.Config{
-		Environment:        "production",
-		RollbarClientToken: "token</script><script>alert(1)",
-		Version:            "abc1234",
-	})
+		Environment:     "production",
+		SentryClientDSN: "dsn</script><script>alert(1)",
+		Version:         "abc1234",
+	}, "0123456789abcdef")
 	require.NoError(t, err)
 
 	assert.True(t, strings.HasPrefix(script, "<script>window.POKEDEXTRACKER_CONFIG = {"))
 	assert.Contains(t, script, `"environment":"production"`)
 	assert.Contains(t, script, `"version":"abc1234"`)
+	assert.Contains(t, script, `"build":"0123456789abcdef"`)
 	assert.Equal(t, 1, strings.Count(script, "</script>"), "values can't close the script tag")
 
-	script, err = frontendConfigScript(&config.Config{Environment: "development"})
+	script, err = frontendConfigScript(&config.Config{Environment: "development"}, "")
 	require.NoError(t, err)
 	assert.Contains(t, script, `"version":"unknown"`)
 }
@@ -476,9 +478,9 @@ func TestEnvironmentsGetTheirOwnFrontendConfig(t *testing.T) {
 		t.Setenv("ENVIRONMENT", env)
 		cfg, err := config.New()
 		require.NoError(t, err)
-		script, err := frontendConfigScript(cfg)
+		script, err := frontendConfigScript(cfg, "")
 		require.NoError(t, err)
 		assert.Contains(t, script, `"environment":"`+env+`"`, env)
-		assert.Contains(t, script, `"rollbarToken":"19ffd96c890b422287ce3a06a917678e"`, env)
+		assert.Contains(t, script, `"sentryDsn":"https://5042d6a50748d18f4c6d5495ca48b8c3@o48077.ingest.us.sentry.io/4512390974472192"`, env)
 	}
 }

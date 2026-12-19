@@ -3,11 +3,13 @@
 # Deploys the single-binary app (API and frontend in one image) to Fly.io:
 # staging first, then production after a prompt.
 
-# Load any secrets (ROLLBAR_TOKEN for source maps): the main checkout's .env,
+# Load any secrets (SENTRY_AUTH_TOKEN for source maps): the main checkout's .env,
 # so deploys from other worktrees get it too, then this worktree's own.
 MAIN_ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 test -f "$MAIN_ROOT/.env" && . "$MAIN_ROOT/.env"
 test -f .env && . .env
+# sentry-cli reads the token from the environment.
+export SENTRY_AUTH_TOKEN
 
 NOW=$(date +'%s')
 IMAGE="ghcr.io/pokedextracker/pokedextracker.com"
@@ -67,13 +69,16 @@ if [ "${visibility}" != "public" ]; then
   exit 1
 fi
 
-if [ -n "$ROLLBAR_TOKEN" ]; then
+if [ -n "$SENTRY_AUTH_TOKEN" ]; then
   echo
-  echo -e "\033[1;32m==> Uploading source maps to Rollbar\033[0m"
+  echo -e "\033[1;32m==> Uploading source maps to Sentry\033[0m"
   echo
 
   # Export the frontend stage of the same build (it's cached, so these are
-  # the exact files in the image) and upload its source maps.
+  # the exact files in the image) and upload its source maps. The build
+  # stamped each script and its map with a matching debug ID (see
+  # vite.config.mts), which is how Sentry pairs them up, so one upload covers
+  # every host and deploy that serves these files.
   WEB_DIR=$(mktemp -d)
   trap 'rm -rf "$WEB_DIR"' EXIT
   DOCKER_BUILDKIT=1 docker buildx build \
@@ -90,24 +95,35 @@ if [ -n "$ROLLBAR_TOKEN" ]; then
     echo "No assets/*.js in the frontend build; can't upload source maps." >&2
     exit 1
   fi
-  for script_path in "${script_paths[@]}"; do
-    script_file="assets/$(basename "$script_path")"
-    for host in staging.pokedextracker.com pokedextracker.com; do
-      # The site works without source maps, so a failed upload is a warning
-      # rather than a reason to stop the deploy.
-      if ! curl -q -sS --fail-with-body --retry 3 --retry-all-errors https://api.rollbar.com/api/1/sourcemap \
-        -F access_token=$ROLLBAR_TOKEN \
-        -F version=$TAG \
-        -F minified_url=//$host/$script_file \
-        -F source_map=@$script_path.map; then
-        echo -e "\n\033[1;33m==> Couldn't upload the source map for //$host/$script_file; continuing\033[0m"
-      fi
-      echo
-    done
-  done
+  # The site works without source maps, so a failed upload is a warning
+  # rather than a reason to stop the deploy.
+  if ! pnpm exec sentry-cli sourcemaps upload \
+    --org pokedextracker \
+    --project frontend \
+    "$WEB_DIR/assets"; then
+    echo -e "\n\033[1;33m==> Couldn't upload the source maps; continuing\033[0m"
+  fi
+
+  echo
+  echo -e "\033[1;32m==> Creating the ${TAG} release in Sentry with its commits\033[0m"
+  echo
+
+  # The release is the deploy version, which both the frontend and the API
+  # report. Sentry only resolves an issue from a "Fixes FRONTEND-8" commit once
+  # that commit is in a release, so attach the commits since the last release
+  # (--auto reads them from this checkout and matches them to the GitHub repo
+  # connected in Sentry). Like the source maps, this is a warning, not a reason
+  # to stop the deploy.
+  if ! (
+    pnpm exec sentry-cli releases new --org pokedextracker --project frontend --project backend "${TAG}" &&
+      pnpm exec sentry-cli releases set-commits --org pokedextracker "${TAG}" --auto --ignore-missing &&
+      pnpm exec sentry-cli releases finalize --org pokedextracker "${TAG}"
+  ); then
+    echo -e "\n\033[1;33m==> Couldn't create the release in Sentry; continuing\033[0m"
+  fi
 else
   echo
-  echo -e "\033[1;33m==> Skipping uploading source maps to Rollbar\033[0m"
+  echo -e "\033[1;33m==> Skipping uploading source maps and creating the release in Sentry\033[0m"
   echo
 fi
 
@@ -119,25 +135,27 @@ fly deploy \
   --config .fly/staging.toml \
   --image ${IMAGE}:${TAG}
 
+if [ -n "$SENTRY_AUTH_TOKEN" ]; then
+  # Shows which environments a release reached on its page in Sentry.
+  pnpm exec sentry-cli deploys new --org pokedextracker --release "${TAG}" --env staging ||
+    echo -e "\n\033[1;33m==> Couldn't record the staging deploy in Sentry; continuing\033[0m"
+fi
+
 echo
 echo -e "\033[1;33m==> Deployed to staging. If everything looks good and you want to deploy to"
 echo -e "==> production, type 'yes' and hit enter. If you don't want to proceed with"
-echo -e "==> production, type anything else or hit ^C.\033[0m"
+echo -e "==> production now, type anything else or hit ^C. You can deploy it later"
+echo -e "==> with: mise deploy:production ${TAG}\033[0m"
 echo
 
 echo -n "Enter a value: "
 read proceed
 
 if [ "${proceed}" == "yes" ]; then
-  echo
-  echo -e "\033[1;32m==> Deploying ${TAG} to production...\033[0m"
-  echo
-
-  fly deploy \
-    --config .fly/production.toml \
-    --image ${IMAGE}:${TAG}
+  "$(dirname "${0}")/promote.sh" "${TAG}"
 else
   echo
-  echo -e "\033[1;33m==> Skipping deploying ${TAG} to production...\033[0m"
+  echo -e "\033[1;33m==> Skipping deploying ${TAG} to production. To deploy it later:"
+  echo -e "==> mise deploy:production ${TAG}\033[0m"
   echo
 fi
